@@ -417,7 +417,10 @@ test('analyzeBookmarkTree uses exact segment match for archive folder and scopes
             {
               id: '20',
               title: 'Archive',
-              children: [{ id: '21', title: 'Old Archived', url: 'https://old.example.com/', dateAdded: old }],
+              children: [
+                { id: '21', title: 'Old Archived', url: 'https://old.example.com/', dateAdded: old },
+                { id: '22', title: 'Recently Used Archived', url: 'https://reused.example.com/', dateAdded: old, dateLastUsed: recent },
+              ],
             },
           ],
         },
@@ -443,17 +446,37 @@ test('analyzeBookmarkTree uses exact segment match for archive folder and scopes
     archiveFolderName: 'Archive',
     includeArchived: false,
   });
-  assert.equal(defaultRes.stats.totalUrls, 2);
+  assert.equal(defaultRes.stats.totalUrls, 3);
   assert.equal(defaultRes.activeItems.map((i) => i.id).join(','), '11');
 
-  // Checking includeArchived pulls old archived items into activeItems even in recent_archive mode
-  const withArch = analyzeBookmarkTree(mockTree, {
+  // In recent_archive / recent_only, includeArchived respects recentDays:
+  // only recently added/used archived bookmarks are recalled; expired archived items stay historical
+  const withArchRecent = analyzeBookmarkTree(mockTree, {
     nowMs: now,
     archiveFolderName: 'Archive',
     includeArchived: true,
     scopeMode: SCOPE_MODES.RECENT_ARCHIVE,
   });
-  assert.equal(withArch.activeItems.length, 2);
+  assert.equal(withArchRecent.activeItems.map((i) => i.id).join(','), '11,22');
+  assert.equal(withArchRecent.historicalItems.map((i) => i.id).join(','), '21');
+
+  const withArchRecentOnly = analyzeBookmarkTree(mockTree, {
+    nowMs: now,
+    archiveFolderName: 'Archive',
+    includeArchived: true,
+    scopeMode: SCOPE_MODES.RECENT_ONLY,
+  });
+  assert.equal(withArchRecentOnly.activeItems.map((i) => i.id).join(','), '11,22');
+  assert.equal(withArchRecentOnly.historicalItems.map((i) => i.id).join(','), '21');
+
+  // In all_ai mode, includeArchived brings all archived bookmarks (including expired ones) into activeItems
+  const withArchAllAi = analyzeBookmarkTree(mockTree, {
+    nowMs: now,
+    archiveFolderName: 'Archive',
+    includeArchived: true,
+    scopeMode: SCOPE_MODES.ALL_AI,
+  });
+  assert.equal(withArchAllAi.activeItems.map((i) => i.id).join(','), '11,21,22');
 
   // Checking includeOtherBookmarks includes Other Bookmarks while still leaving Mobile Bookmarks untouched
   const withOther = analyzeBookmarkTree(mockTree, {
@@ -461,7 +484,7 @@ test('analyzeBookmarkTree uses exact segment match for archive folder and scopes
     archiveFolderName: 'Archive',
     includeOtherBookmarks: true,
   });
-  assert.equal(withOther.stats.totalUrls, 3);
+  assert.equal(withOther.stats.totalUrls, 4);
   assert.ok(withOther.activeItems.some((i) => i.id === '31'));
   assert.ok(!withOther.activeItems.some((i) => i.id === '41'));
 });

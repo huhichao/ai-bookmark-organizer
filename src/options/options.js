@@ -1,4 +1,4 @@
-import { testAiConnection } from '../core/ai-client.js';
+import { checkBuiltInAiAvailability, testAiConnection } from '../core/ai-client.js';
 import { resolveScopeBehavior } from '../core/analyzer.js';
 import {
   PROMPT_TEMPLATES_BY_LANG,
@@ -14,7 +14,7 @@ import {
   t,
 } from '../core/i18n.js';
 import { isUrlCoveredByPatterns, toOriginMatchPattern } from '../core/permissions.js';
-import { clearSnapshot, getLastSnapshot } from '../core/snapshot.js';
+import { clearSnapshot, getSnapshotHistory } from '../core/snapshot.js';
 import { getProviderConfig, loadSettings, saveSettings } from '../core/storage.js';
 
 const el = (id) => document.getElementById(id);
@@ -22,6 +22,7 @@ let currentLang = 'en';
 let cachedSettings = null;
 let aiSaveTimer = null;
 let rulesSaveTimer = null;
+let builtInStatus = 'unsupported';
 
 let grantedOriginPatterns = (() => {
   try {
@@ -49,6 +50,12 @@ function setInlineStatus(targetId, msg, kind = 'info') {
   }
 }
 
+function clearAiInvalidStates() {
+  for (const id of ['baseUrl', 'model', 'apiKey']) {
+    el(id).removeAttribute('aria-invalid');
+  }
+}
+
 function getOriginPattern(rawUrl) {
   return toOriginMatchPattern(rawUrl);
 }
@@ -59,11 +66,41 @@ function clampInt(val, min, max, fallback) {
   return Math.max(min, Math.min(max, n));
 }
 
+function updateBuiltInHintVisibility(providerId) {
+  const hint = el('builtInStatusHint');
+  if (providerId !== 'builtin') {
+    hint.classList.add('hidden');
+    return;
+  }
+  if (builtInStatus === 'available') {
+    hint.textContent = t('optBuiltInAvailable', {}, currentLang);
+    hint.className = 'builtin-hint ok';
+  } else if (builtInStatus === 'downloadable' || builtInStatus === 'downloading') {
+    hint.textContent = t('optBuiltInDownloadable', {}, currentLang);
+    hint.className = 'builtin-hint info';
+  } else if (builtInStatus === 'unavailable') {
+    hint.textContent = t('optBuiltInUnavailable', {}, currentLang);
+    hint.className = 'builtin-hint warn';
+  } else {
+    hint.textContent = t('optBuiltInUnsupported', {}, currentLang);
+    hint.className = 'builtin-hint warn';
+  }
+}
+
+function updateProviderPlaceholders(providerId) {
+  const preset = PROVIDER_PRESETS[providerId];
+  el('baseUrl').placeholder = preset?.baseUrl || 'https://your-relay.example.com/v1';
+  el('model').placeholder = preset?.model || 'gpt-4o-mini';
+  el('apiKey').placeholder = providerId === 'gemini' ? 'AIza…' : 'sk-…';
+}
+
 function updateProviderFieldVisibility(providerId) {
   const preset = PROVIDER_PRESETS[providerId];
   el('baseUrlField').classList.toggle('hidden', !preset?.needsUrl);
   el('apiKeyField').classList.toggle('hidden', !preset?.needsKey);
   el('modelField').classList.toggle('hidden', providerId === 'builtin');
+  updateProviderPlaceholders(providerId);
+  updateBuiltInHintVisibility(providerId);
 }
 
 function updateFrequentPanelVisibility() {
@@ -106,7 +143,8 @@ function populatePromptTemplates(lang) {
 }
 
 async function refreshSnapshotInfo() {
-  const snap = await getLastSnapshot();
+  const history = await getSnapshotHistory();
+  const snap = history[0] || null;
   if (!snap) {
     el('snapshotInfo').textContent = t('optSnapshotNone', {}, currentLang);
     el('btnExportSnapshot').disabled = true;
@@ -114,7 +152,11 @@ async function refreshSnapshotInfo() {
     return;
   }
   const dt = new Date(snap.createdAt).toLocaleString();
-  el('snapshotInfo').textContent = t('optSnapshotInfo', { dt, count: snap.totalUrls }, currentLang);
+  el('snapshotInfo').textContent = t(
+    'optSnapshotInfo',
+    { dt, count: snap.totalUrls, historyCount: history.length },
+    currentLang
+  );
   el('btnExportSnapshot').disabled = false;
   el('btnClearSnapshot').disabled = false;
 }
@@ -141,6 +183,7 @@ function updateToggleKeyLabel() {
 }
 
 async function init() {
+  builtInStatus = await checkBuiltInAiAvailability();
   const s = await loadSettings();
   cachedSettings = s;
   currentLang = resolveLanguage(s.uiLanguage);
@@ -230,6 +273,7 @@ el('uiLanguage').addEventListener('change', async (e) => {
   el('customPrompt').value = nextPrompt;
   syncPromptTemplateSelect(nextPrompt);
   updateToggleKeyLabel();
+  updateBuiltInHintVisibility(el('provider').value);
 
   cachedSettings = await saveSettings({
     uiLanguage: newUiLang,
@@ -255,6 +299,7 @@ function updateAiAuthButtonVisibility() {
 
 el('provider').addEventListener('change', async (e) => {
   clearTimeout(aiSaveTimer);
+  clearAiInvalidStates();
   const id = e.target.value;
   const cfg = getProviderConfig(cachedSettings, id);
   el('baseUrl').value = cfg.baseUrl;
@@ -280,6 +325,7 @@ el('provider').addEventListener('change', async (e) => {
 });
 
 function scheduleAutoSaveAi() {
+  clearAiInvalidStates();
   updateAiAuthButtonVisibility();
   clearTimeout(aiSaveTimer);
   aiSaveTimer = setTimeout(() => {
@@ -290,14 +336,27 @@ function scheduleAutoSaveAi() {
 async function tryAutoSaveAi() {
   updateAiAuthButtonVisibility();
   const form = readAiForm();
-  if (validateAiForm(form)) return;
   const preset = PROVIDER_PRESETS[form.provider];
-  if (preset?.needsUrl && !isUrlCoveredByPatterns(form.baseUrl, grantedOriginPatterns)) {
+
+  // Validate URL format before persisting custom URLs
+  if (preset?.needsUrl && form.baseUrl && !getOriginPattern(form.baseUrl)) {
+    setInlineStatus('aiStatusMsg', t('optErrInvalidUrl', {}, currentLang), 'err');
+    el('baseUrl').setAttribute('aria-invalid', 'true');
+    return;
+  }
+  if (preset?.needsUrl && form.baseUrl && !isUrlCoveredByPatterns(form.baseUrl, grantedOriginPatterns)) {
     setInlineStatus('aiStatusMsg', t('optAiNeedsAuth', {}, currentLang), 'info');
     return;
   }
+
+  // Persist partial URL / model edits too so users never lose typed fields before pasting an API Key
   cachedSettings = await saveSettings(form);
-  setInlineStatus('aiStatusMsg', t('optSavedAiAuto', {}, currentLang), 'ok');
+  const validation = validateAiForm(form);
+  if (!validation) {
+    setInlineStatus('aiStatusMsg', t('optSavedAiAuto', {}, currentLang), 'ok');
+  } else if (validation.field === 'apiKey') {
+    setInlineStatus('aiStatusMsg', t('optSavedAiPartial', {}, currentLang), 'info');
+  }
 }
 
 for (const id of ['baseUrl', 'model', 'apiKey']) {
@@ -322,16 +381,27 @@ function readAiForm() {
 function validateAiForm(form) {
   const preset = PROVIDER_PRESETS[form.provider];
   if (preset?.needsUrl) {
-    if (!form.baseUrl) return t('optErrEmptyUrl', {}, currentLang);
-    if (!getOriginPattern(form.baseUrl)) return t('optErrInvalidUrl', {}, currentLang);
+    if (!form.baseUrl) return { field: 'baseUrl', message: t('optErrEmptyUrl', {}, currentLang) };
+    if (!getOriginPattern(form.baseUrl)) return { field: 'baseUrl', message: t('optErrInvalidUrl', {}, currentLang) };
   }
   if (form.provider !== 'builtin' && !form.model) {
-    return t('optErrEmptyModel', {}, currentLang);
+    return { field: 'model', message: t('optErrEmptyModel', {}, currentLang) };
   }
   if (preset?.needsKey && !form.apiKey) {
-    return t('optErrEmptyKey', {}, currentLang);
+    return { field: 'apiKey', message: t('optErrEmptyKey', {}, currentLang) };
   }
   return null;
+}
+
+function showAiValidationError(validation) {
+  clearAiInvalidStates();
+  if (!validation) return;
+  const fieldNode = el(validation.field);
+  if (fieldNode) {
+    fieldNode.setAttribute('aria-invalid', 'true');
+    fieldNode.focus();
+  }
+  setInlineStatus('aiStatusMsg', validation.message, 'err');
 }
 
 // Call chrome.permissions.request synchronously before any await ONLY when origin is not already granted
@@ -353,9 +423,10 @@ el('btnSaveAi').addEventListener('click', async () => {
   const form = readAiForm();
   const validationErr = validateAiForm(form);
   if (validationErr) {
-    setInlineStatus('aiStatusMsg', validationErr, 'err');
+    showAiValidationError(validationErr);
     return;
   }
+  clearAiInvalidStates();
   const btn = el('btnSaveAi');
   btn.disabled = true;
   try {
@@ -379,9 +450,10 @@ el('btnTestAi').addEventListener('click', async () => {
   const form = readAiForm();
   const validationErr = validateAiForm(form);
   if (validationErr) {
-    setInlineStatus('aiStatusMsg', validationErr, 'err');
+    showAiValidationError(validationErr);
     return;
   }
+  clearAiInvalidStates();
   const btn = el('btnTestAi');
   btn.disabled = true;
   btn.textContent = t('optTestingAi', {}, currentLang);
@@ -487,7 +559,8 @@ el('btnResetPrompt').addEventListener('click', async () => {
 });
 
 el('btnExportSnapshot').addEventListener('click', async () => {
-  const snap = await getLastSnapshot();
+  const history = await getSnapshotHistory();
+  const snap = history[0];
   if (!snap) return;
   const blob = new Blob([JSON.stringify(snap, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);

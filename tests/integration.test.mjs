@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import { analyzeBookmarkTree } from '../src/core/analyzer.js';
 import { buildPlanFromAiResponse } from '../src/core/planner.js';
 import { applyOrganizationPlan } from '../src/core/applier.js';
-import { getLastSnapshot, restoreLastSnapshot } from '../src/core/snapshot.js';
+import {
+  clearSnapshot,
+  createAndSaveSnapshot,
+  getLastSnapshot,
+  getSnapshotHistory,
+  restoreLastSnapshot,
+  restoreSnapshotById,
+} from '../src/core/snapshot.js';
 
 function createChromeMock(initialBarChildren, initialOtherChildren = [], initialMobileChildren = []) {
   let nextId = 100;
@@ -85,7 +92,11 @@ function createChromeMock(initialBarChildren, initialOtherChildren = [], initial
           Object.assign(storeData, obj);
         },
         async remove(key) {
-          delete storeData[key];
+          if (Array.isArray(key)) {
+            for (const k of key) delete storeData[k];
+          } else {
+            delete storeData[key];
+          }
         },
       },
     },
@@ -386,4 +397,46 @@ test('restoreLastSnapshot preserves dateAdded even when restoring a legacy snaps
   assert.equal(bar[0].id, '51'); // matched live node by URL instead of recreating
   assert.equal(bar[0].title, 'Claude Original');
   assert.equal(bar[0].dateAdded, oldAdded); // original creation timestamp preserved!
+});
+
+test('snapshot history keeps last 3 snapshots, restores by ID, and clears cleanly', async () => {
+  const now = new Date('2026-12-22T00:00:00Z').getTime();
+  globalThis.chrome = createChromeMock([
+    { id: '10', title: 'Initial Bookmark', url: 'https://initial.example.com/', dateAdded: now },
+  ]);
+
+  const s1 = await createAndSaveSnapshot();
+  await chrome.bookmarks.create({ parentId: '1', title: 'Second Bookmark', url: 'https://second.example.com/' });
+  await new Promise((r) => setTimeout(r, 5));
+  const s2 = await createAndSaveSnapshot();
+  await chrome.bookmarks.create({ parentId: '1', title: 'Third Bookmark', url: 'https://third.example.com/' });
+  await new Promise((r) => setTimeout(r, 5));
+  const s3 = await createAndSaveSnapshot();
+  await chrome.bookmarks.create({ parentId: '1', title: 'Fourth Bookmark', url: 'https://fourth.example.com/' });
+  await new Promise((r) => setTimeout(r, 5));
+  const s4 = await createAndSaveSnapshot();
+
+  const history = await getSnapshotHistory();
+  assert.equal(history.length, 3);
+  assert.equal(history[0].id, s4.id);
+  assert.equal(history[1].id, s3.id);
+  assert.equal(history[2].id, s2.id);
+  assert.ok(!history.some((s) => s.id === s1.id));
+
+  // Mutate s2's second bookmark and delete it, then restore specifically to s2
+  const beforeTree = await chrome.bookmarks.getTree();
+  const secondNode = beforeTree[0].children[0].children.find((c) => c.title === 'Second Bookmark');
+  await chrome.bookmarks.remove(secondNode.id);
+
+  await restoreSnapshotById(s2.id);
+  const after = await chrome.bookmarks.getTree();
+  const bar = after[0].children[0].children;
+  // s2's bookmarks are restored cleanly in exact order, while post-snapshot bookmarks are safely preserved
+  assert.equal(bar[0].title, 'Initial Bookmark');
+  assert.equal(bar[1].title, 'Second Bookmark');
+  assert.equal(bar.length, 4);
+
+  await clearSnapshot();
+  assert.equal((await getSnapshotHistory()).length, 0);
+  assert.equal(await getLastSnapshot(), null);
 });

@@ -1,6 +1,7 @@
 export const STORAGE_KEYS = {
   SETTINGS: 'abo_settings_v1',
   SNAPSHOT: 'abo_last_snapshot_v1',
+  SNAPSHOT_HISTORY: 'abo_snapshot_history_v1',
 };
 
 export const SCOPE_MODES = {

@@ -210,6 +210,11 @@ export function buildPlanFromAiResponse(analysis, rawAiResult, settings = {}) {
       parentPath: item.parentPath || '',
     })),
     duplicateRemovals: settings.deduplicateArchive === false ? [] : analysis.duplicateRemovals,
+    emptyFolders: (analysis.emptyFolders || []).map((f) => ({
+      id: f.id,
+      title: f.title,
+      path: f.path || '',
+    })),
     emptyFoldersCount: analysis.emptyFolders.length,
     includeOtherBookmarks: Boolean(
       settings.includeOtherBookmarks ?? analysis.includeOtherBookmarks

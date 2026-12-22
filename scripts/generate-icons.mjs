@@ -53,54 +53,130 @@ function encodePng(width, height, rgba) {
   ]);
 }
 
+function sdRoundedBox(px, py, cx, cy, hx, hy, r) {
+  const qx = Math.abs(px - cx) - hx + r;
+  const qy = Math.abs(py - cy) - hy + r;
+  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+}
+
+// Smooth 4-point AI sparkle star using superellipse (|dx|^p + |dy|^p <= R^p)
+function inSparkle(nx, ny, cx, cy, radius) {
+  const dx = Math.abs(nx - cx) / radius;
+  const dy = Math.abs(ny - cy) / radius;
+  if (dx > 1 || dy > 1) return false;
+  return Math.pow(dx, 0.56) + Math.pow(dy, 0.56) <= 1.0;
+}
+
+// Sample normalized coordinates [0..1, 0..1] returning [r, g, b, a] in 0..255
+function sampleIcon(nx, ny) {
+  // 1. Rounded square background with clean padding
+  const bgDist = sdRoundedBox(nx, ny, 0.5, 0.5, 0.46, 0.46, 0.21);
+  if (bgDist > 0) return [0, 0, 0, 0];
+
+  // Rich blue -> indigo diagonal gradient with subtle top-left radial glow
+  const t = Math.min(1, Math.max(0, (nx * 0.72 + ny * 0.95) * 0.62));
+  let r = 37 + (67 - 37) * t;   // #2563EB -> #4338CA
+  let g = 99 + (56 - 99) * t;
+  let b = 235 + (202 - 235) * t;
+
+  // Soft top-left specular highlight
+  const glowDist = Math.hypot(nx - 0.28, ny - 0.18);
+  const glow = Math.max(0, 1 - glowDist / 0.62);
+  r += glow * 26;
+  g += glow * 34;
+  b += glow * 16;
+
+  // Subtle inner rim light near the outer edge
+  if (bgDist > -0.022) {
+    r += 14;
+    g += 18;
+    b += 14;
+  }
+
+  // 2. Crisp rounded bookmark ribbon slightly left-of-center to balance the AI sparkle
+  const ribbonDist = sdRoundedBox(nx, ny, 0.44, 0.51, 0.21, 0.29, 0.055);
+  const notchY = 0.80 - Math.max(0, 0.21 - Math.abs(nx - 0.44)) * 0.74;
+  const inBookmark = ribbonDist <= 0 && ny <= notchY;
+
+  // Soft drop shadow beneath the bookmark ribbon
+  const shadowDist = sdRoundedBox(nx - 0.012, ny - 0.02, 0.44, 0.51, 0.21, 0.29, 0.055);
+  const shadowNotchY = 0.82 - Math.max(0, 0.21 - Math.abs(nx - 0.452)) * 0.74;
+  if (!inBookmark && shadowDist <= 0.025 && ny <= shadowNotchY + 0.015) {
+    const sh = Math.max(0, 1 - Math.max(0, shadowDist) / 0.025) * 0.18;
+    r *= 1 - sh;
+    g *= 1 - sh;
+    b *= 1 - sh;
+  }
+
+  if (inBookmark) {
+    // Pure white ribbon with very subtle bottom cool tint
+    const tint = Math.max(0, (ny - 0.22) / 0.58);
+    r = 255 - tint * 8;
+    g = 255 - tint * 5;
+    b = 255;
+  }
+
+  // 3. AI 4-point sparkle star in upper-right + tiny companion glint
+  if (inSparkle(nx, ny, 0.74, 0.29, 0.145)) {
+    // Warm luminous gold-white sparkle
+    const core = Math.hypot(nx - 0.74, ny - 0.29) / 0.145;
+    r = 255;
+    g = 247 - core * 28;
+    b = 196 - core * 70;
+  } else if (inSparkle(nx, ny, 0.65, 0.19, 0.052)) {
+    r = 254;
+    g = 249;
+    b = 219;
+  }
+
+  return [
+    Math.min(255, Math.max(0, r)),
+    Math.min(255, Math.max(0, g)),
+    Math.min(255, Math.max(0, b)),
+    255,
+  ];
+}
+
 function drawIcon(size) {
   const rgba = Buffer.alloc(size * size * 4);
-  const radius = size * 0.22;
-  const pad = Math.max(1, Math.round(size * 0.04));
+  // 8x8 supersampling (64 subpixels per pixel) for silky smooth anti-aliased edges
+  const SS = 8;
+  const totalSamples = SS * SS;
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const idx = (y * size + x) * 4;
-      // Rounded rect distance check
-      const rx0 = pad + radius;
-      const rx1 = size - pad - radius;
-      const ry0 = pad + radius;
-      const ry1 = size - pad - radius;
-      const cx = Math.min(Math.max(x + 0.5, rx0), rx1);
-      const cy = Math.min(Math.max(y + 0.5, ry0), ry1);
-      const dx = x + 0.5 - cx;
-      const dy = y + 0.5 - cy;
-      const dist = Math.hypot(dx, dy);
+      let accR = 0;
+      let accG = 0;
+      let accB = 0;
+      let accA = 0;
 
-      if (x + 0.5 < pad || x + 0.5 > size - pad || y + 0.5 < pad || y + 0.5 > size - pad || dist > radius) {
+      for (let sy = 0; sy < SS; sy++) {
+        const ny = (y + (sy + 0.5) / SS) / size;
+        for (let sx = 0; sx < SS; sx++) {
+          const nx = (x + (sx + 0.5) / SS) / size;
+          const [sr, sg, sb, sa] = sampleIcon(nx, ny);
+          const alphaNorm = sa / 255;
+          accR += sr * alphaNorm;
+          accG += sg * alphaNorm;
+          accB += sb * alphaNorm;
+          accA += sa;
+        }
+      }
+
+      const idx = (y * size + x) * 4;
+      const avgA = accA / totalSamples;
+      if (avgA <= 0.5) {
         rgba[idx] = 0;
         rgba[idx + 1] = 0;
         rgba[idx + 2] = 0;
         rgba[idx + 3] = 0;
-        continue;
+      } else {
+        const weight = avgA / 255;
+        rgba[idx] = Math.round(accR / (totalSamples * weight));
+        rgba[idx + 1] = Math.round(accG / (totalSamples * weight));
+        rgba[idx + 2] = Math.round(accB / (totalSamples * weight));
+        rgba[idx + 3] = Math.round(avgA);
       }
-
-      // Gradient background (#2563EB -> #4F46E5)
-      const t = (x + y) / (2 * size);
-      let r = Math.round(37 + (79 - 37) * t);
-      let g = Math.round(99 + (70 - 99) * t);
-      let b = Math.round(235 + (229 - 235) * t);
-
-      // Draw crisp white bookmark ribbon silhouette in center
-      const nx = (x + 0.5) / size;
-      const ny = (y + 0.5) / size;
-      const inRibbonBody = nx >= 0.30 && nx <= 0.70 && ny >= 0.20 && ny <= 0.78;
-      const notchY = 0.78 - (0.20 - Math.abs(nx - 0.50)) * 0.75;
-      if (inRibbonBody && ny <= notchY) {
-        r = 255;
-        g = 255;
-        b = 255;
-      }
-
-      rgba[idx] = r;
-      rgba[idx + 1] = g;
-      rgba[idx + 2] = b;
-      rgba[idx + 3] = 255;
     }
   }
   return encodePng(size, size, rgba);

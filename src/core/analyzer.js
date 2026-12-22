@@ -199,11 +199,11 @@ export function analyzeBookmarkTree(tree, options = {}) {
   for (const item of keptItems) {
     const inArchiveAlready = isInsideArchive(item);
     const passesArchiveFilter = includeArchived || !inArchiveAlready;
-    // When user explicitly includes archived bookmarks, bring archived items into AI scope
-    // even if their original timestamp is older than recentDays.
+    // Always respect recentDays unless the strategy ignores date cutoff (all_ai):
+    // in recent_archive / recent_only, includeArchived recalls only recently added/used
+    // archived bookmarks while keeping expired items inside the archive folder.
     const passesRecencyFilter =
       ignoreDateCutoff ||
-      (includeArchived && inArchiveAlready) ||
       (includeRootLoose && item.isLooseOnBar) ||
       item.isRecent;
     if (passesArchiveFilter && passesRecencyFilter) {

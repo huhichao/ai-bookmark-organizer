@@ -28,6 +28,8 @@ function countSnapshotUrls(node) {
   return sum;
 }
 
+const MAX_SNAPSHOT_HISTORY = 3;
+
 export async function createAndSaveSnapshot() {
   const tree = await chrome.bookmarks.getTree();
   const root = tree[0];
@@ -40,15 +42,27 @@ export async function createAndSaveSnapshot() {
     children: (container.children || []).map(simplifyNode),
   }));
 
+  const createdAt = Date.now();
   const snapshot = {
-    createdAt: Date.now(),
+    id: `snap_${createdAt}`,
+    createdAt,
     totalUrls: countSnapshotUrls(root),
     rootContainers,
     // Keep barChildren & otherChildren for backwards compatibility with exported snapshots
     barChildren: (bar?.children || []).map(simplifyNode),
     otherChildren: (other?.children || []).map(simplifyNode),
   };
-  await chrome.storage.local.set({ [STORAGE_KEYS.SNAPSHOT]: snapshot });
+
+  const existingHistory = await getSnapshotHistory();
+  const nextHistory = [snapshot, ...existingHistory.filter((s) => s.id !== snapshot.id)].slice(
+    0,
+    MAX_SNAPSHOT_HISTORY
+  );
+
+  await chrome.storage.local.set({
+    [STORAGE_KEYS.SNAPSHOT]: snapshot,
+    [STORAGE_KEYS.SNAPSHOT_HISTORY]: nextHistory,
+  });
   return snapshot;
 }
 
@@ -57,8 +71,26 @@ export async function getLastSnapshot() {
   return res[STORAGE_KEYS.SNAPSHOT] || null;
 }
 
+export async function getSnapshotHistory() {
+  const res = await chrome.storage.local.get([
+    STORAGE_KEYS.SNAPSHOT_HISTORY,
+    STORAGE_KEYS.SNAPSHOT,
+  ]);
+  const list = Array.isArray(res[STORAGE_KEYS.SNAPSHOT_HISTORY])
+    ? res[STORAGE_KEYS.SNAPSHOT_HISTORY].filter((s) => s && typeof s === 'object')
+    : [];
+  if (list.length > 0) {
+    return list.map((s) => (s.id ? s : { ...s, id: `snap_${s.createdAt || 0}` }));
+  }
+  const single = res[STORAGE_KEYS.SNAPSHOT];
+  if (single && typeof single === 'object') {
+    return [single.id ? single : { ...single, id: `snap_${single.createdAt || 0}` }];
+  }
+  return [];
+}
+
 export async function clearSnapshot() {
-  await chrome.storage.local.remove(STORAGE_KEYS.SNAPSHOT);
+  await chrome.storage.local.remove([STORAGE_KEYS.SNAPSHOT, STORAGE_KEYS.SNAPSHOT_HISTORY]);
 }
 
 function buildLiveIndexes(root) {
@@ -180,9 +212,8 @@ async function pruneNonRestoredEmptyFolders(folderId, rootFolderId, restoredIds)
   }
 }
 
-export async function restoreLastSnapshot(uiLanguage = 'auto') {
+export async function restoreSnapshotData(snapshot, uiLanguage = 'auto') {
   const lang = resolveLanguage(uiLanguage);
-  const snapshot = await getLastSnapshot();
   if (!snapshot) {
     throw new Error(t('errNoSnapshot', {}, lang));
   }
@@ -230,4 +261,17 @@ export async function restoreLastSnapshot(uiLanguage = 'auto') {
     await pruneNonRestoredEmptyFolders(rootId, rootId, restoredIds);
   }
   return snapshot;
+}
+
+export async function restoreSnapshotById(snapshotId, uiLanguage = 'auto') {
+  const history = await getSnapshotHistory();
+  const target = snapshotId
+    ? history.find((s) => s.id === snapshotId)
+    : history[0];
+  return restoreSnapshotData(target, uiLanguage);
+}
+
+export async function restoreLastSnapshot(uiLanguage = 'auto') {
+  const snapshot = await getLastSnapshot();
+  return restoreSnapshotData(snapshot, uiLanguage);
 }

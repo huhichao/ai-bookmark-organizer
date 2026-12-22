@@ -241,6 +241,76 @@ async function renderSidepanelStoreFrame(cdp, panelPngBase64, lang) {
   return Buffer.from(shot.data, 'base64');
 }
 
+async function renderSmallPromoTile(cdp, iconBase64) {
+  const html = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 440px; height: 280px; overflow: hidden;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 52%, #4338ca 100%);
+    color: #ffffff;
+    display: flex; flex-direction: column; justify-content: center;
+    padding: 28px 30px;
+    position: relative;
+  }
+  .glow {
+    position: absolute; right: -40px; top: -40px;
+    width: 220px; height: 220px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(253, 230, 138, 0.28) 0%, rgba(255, 255, 255, 0) 70%);
+  }
+  .row { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; position: relative; }
+  .icon { width: 56px; height: 56px; border-radius: 14px; box-shadow: 0 10px 24px rgba(15, 23, 42, 0.28); }
+  .badge {
+    display: inline-block; font-size: 11px; font-weight: 700;
+    background: rgba(255, 255, 255, 0.18); border: 1px solid rgba(255, 255, 255, 0.28);
+    padding: 3px 10px; border-radius: 999px; margin-bottom: 6px;
+  }
+  h1 { font-size: 22px; font-weight: 800; line-height: 1.2; letter-spacing: -0.01em; }
+  p { font-size: 13px; line-height: 1.5; color: rgba(241, 245, 249, 0.92); position: relative; margin-bottom: 14px; }
+  .pills { display: flex; gap: 6px; flex-wrap: wrap; position: relative; }
+  .pill {
+    font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 999px;
+    background: rgba(15, 23, 42, 0.28); border: 1px solid rgba(255, 255, 255, 0.2);
+  }
+</style>
+</head>
+<body>
+  <div class="glow"></div>
+  <div class="row">
+    <img class="icon" src="data:image/png;base64,${iconBase64}" />
+    <div>
+      <span class="badge">Chrome Side Panel · Free</span>
+      <h1>AI Bookmark Organizer</h1>
+    </div>
+  </div>
+  <p>Smart categorization, history archive, duplicate cleanup &amp; one-click snapshot undo.</p>
+  <div class="pills">
+    <span class="pill">Built-in AI</span>
+    <span class="pill">BYOK API</span>
+    <span class="pill">No-Key Web AI</span>
+    <span class="pill">Editable Preview</span>
+  </div>
+</body>
+</html>`;
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width: 440,
+    height: 280,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await cdp.send('Page.setDocumentContent', {
+    frameId: (await cdp.send('Page.getFrameTree')).frameTree.frame.id,
+    html,
+  });
+  await sleep(150);
+  const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+  return Buffer.from(shot.data, 'base64');
+}
+
 async function openTab(port, url, width = 1280, height = 800) {
   const target = await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, {
     method: 'PUT',
@@ -482,18 +552,27 @@ async function main() {
         if (initialDisplay !== 'none') {
           throw new Error('Expected manualBox to start hidden, got: ' + initialDisplay);
         }
-        document.getElementById('tabManualMode').click();
+        // Verify ARIA tablist keyboard navigation (ArrowRight switches to Manual mode)
+        const tabApi = document.getElementById('tabApiMode');
+        tabApi.focus();
+        tabApi.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
         const toggledDisplay = getComputedStyle(box).display;
         if (toggledDisplay !== 'flex') {
-          throw new Error('Expected manualBox to become flex after tab click, got: ' + toggledDisplay);
+          throw new Error('Expected manualBox to become flex after ArrowRight key, got: ' + toggledDisplay);
         }
         document.getElementById('manualJsonInput').value = ${JSON.stringify(JSON.stringify(manualPlan))};
         document.getElementById('btnParseManual').click();
         document.getElementById('btnTogglePreviewAll').click();
         const allOpenAfterExpand = [...document.querySelectorAll('#previewTree details')].every((d) => d.open);
+        // Switch back to API tab cleanly for showcase Screenshot 1 (preview + inline Apply CTA in full view)
+        document.getElementById('tabApiMode').click();
+        document.getElementById('apiKeyNotice').classList.add('hidden');
+        document.getElementById('statusBanner').className = 'status-banner ok';
+        document.getElementById('statusText').textContent = 'AI 分类预览已生成！核对下方结果（支持改名微调）后点击「应用整理方案」。';
+        document.activeElement?.blur?.();
         return {
           summary: document.getElementById('previewSummary').textContent,
-          folderTitles: [...document.querySelectorAll('#previewTree .folder-title')].map((e) => e.textContent),
+          folderTitles: [...document.querySelectorAll('#previewTree .folder-name-text')].map((e) => e.textContent),
           applyDisabled: document.getElementById('btnApply').disabled,
           allOpenAfterExpand,
         };
@@ -504,7 +583,16 @@ async function main() {
     assert.equal(previewRes.allOpenAfterExpand, true);
     assert.ok(previewRes.folderTitles.some((t) => t.startsWith('AI 对话与工具')));
     assert.ok(previewRes.folderTitles.some((t) => t.startsWith('即将清理的重复网址')));
+    assert.ok(previewRes.folderTitles.some((t) => t.startsWith('即将清理的空文件夹')));
 
+    // Capture authentic Chinese Side Panel screenshot focused squarely on the editable Preview Tree + Apply button
+    await spCdp.eval(`
+      (() => {
+        const y = document.getElementById('previewBox').getBoundingClientRect().top + window.scrollY - 122;
+        window.scrollTo(0, Math.max(0, y));
+      })()
+    `);
+    await sleep(150);
     const spShot = await spCdp.send('Page.captureScreenshot', { format: 'png' });
 
     // Capture English SidePanel screenshot too (at 400x674)
@@ -531,12 +619,21 @@ async function main() {
         await new Promise((r) => setTimeout(r, 150));
         document.getElementById('manualJsonInput').value = ${JSON.stringify(JSON.stringify(manualPlanEn))};
         document.getElementById('btnParseManual').click();
+        document.getElementById('btnTogglePreviewAll').click();
+        document.getElementById('tabApiMode').click();
+        document.getElementById('apiKeyNotice').classList.add('hidden');
+        document.getElementById('statusBanner').className = 'status-banner ok';
+        document.getElementById('statusText').textContent = 'AI preview ready! Review or tweak below and click "Apply Changes".';
+        document.activeElement?.blur?.();
+        const y = document.getElementById('previewBox').getBoundingClientRect().top + window.scrollY - 122;
+        window.scrollTo(0, Math.max(0, y));
       })()
     `);
+    await sleep(150);
     const spShotEn = await spCdp.send('Page.captureScreenshot', { format: 'png' });
 
-    // Composite authentic 400px-wide vertical Side Panel onto 1280x800 Chrome showcase tabs
-    const { cdp: frameCdp } = await openTab(port, 'about:blank', 1280, 800);
+    // Composite authentic 400px-wide vertical Side Panel onto 1280x800 Chrome showcase tabs + 440x280 promo tile
+    const { target: frameTarget, cdp: frameCdp } = await openTab(port, 'about:blank', 1280, 800);
     fs.writeFileSync(
       path.join(ASSETS_DIR, 'store-screenshot-1.png'),
       await renderSidepanelStoreFrame(frameCdp, spShot.data, 'zh_CN')
@@ -547,7 +644,15 @@ async function main() {
       await renderSidepanelStoreFrame(frameCdp, spShotEn.data, 'en')
     );
     console.log('[e2e] Saved assets/store-screenshot-1-en.png (1280x800 with 400px Side Panel)');
+    const iconBase64 = fs.readFileSync(path.join(ROOT, 'icons', 'icon-128.png')).toString('base64');
+    fs.writeFileSync(
+      path.join(ASSETS_DIR, 'promo-small-440x280.png'),
+      await renderSmallPromoTile(frameCdp, iconBase64)
+    );
+    console.log('[e2e] Saved assets/promo-small-440x280.png (440x280 Small Promo Tile)');
     frameCdp.close();
+    await fetch(`http://127.0.0.1:${port}/json/close/${frameTarget.id}`).catch(() => {});
+    await spCdp.send('Page.bringToFront');
 
     // Switch back to zh_CN before Chinese apply/undo assertions
     await spCdp.eval(`
@@ -591,18 +696,34 @@ async function main() {
     assert.equal(afterApply.undoDisabled, false);
     assert.ok(afterApply.barFolders.some((f) => f.title === '历史归档'));
 
-    // Undo and verify snapshot restore
+    // Verify Undo confirmation dialog: Cancel keeps organized state, Confirm restores snapshot
     const afterUndo = await spCdp.eval(`
       (async () => {
+        const dlg = document.getElementById('confirmUndoDialog');
         document.getElementById('btnUndo').click();
+        if (!dlg.open) throw new Error('Expected confirmUndoDialog to open on Undo click');
+        dlg.querySelector('button[value="cancel"]').click();
+        await new Promise((r) => setTimeout(r, 100));
+        if (dlg.open) throw new Error('Expected confirmUndoDialog to close on Cancel');
+
+        // Now confirm undo
+        document.getElementById('btnUndo').click();
+        const openedSecondTime = dlg.open;
+        dlg.querySelector('button[value="confirm"]').click();
+        await new Promise((r) => setTimeout(r, 100));
+        const closedAfterConfirm = !dlg.open;
+        const retVal = dlg.returnValue;
         for (let i = 0; i < 30; i++) {
           const txt = document.getElementById('statusText').textContent || '';
-          if (txt.includes('已恢复')) break;
+          if (txt.includes('已恢复') || txt.includes('恢复失败')) break;
           await new Promise((r) => setTimeout(r, 150));
         }
         const tree = await chrome.bookmarks.getTree();
         const bar = tree[0].children[0];
         return {
+          openedSecondTime,
+          closedAfterConfirm,
+          retVal,
           status: document.getElementById('statusText').textContent,
           barChildCount: bar.children.length,
           firstId: bar.children[0]?.id,

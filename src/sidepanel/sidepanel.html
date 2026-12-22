@@ -3,28 +3,41 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
   <title>AI Bookmark Organizer</title>
   <link rel="stylesheet" href="sidepanel.css" />
 </head>
 <body data-i18n-title="appName">
   <div class="sticky-top">
     <header class="topbar">
-      <div>
-        <h1 data-i18n="appName">AI 书签整理助手</h1>
-        <p class="subtitle" id="modelBadge">...</p>
+      <div class="brand-row">
+        <img class="brand-icon" src="../../icons/icon-48.png" width="26" height="26" alt="" />
+        <div class="brand-text">
+          <h1 data-i18n="appName">AI 书签整理助手</h1>
+          <p class="subtitle" id="modelBadge">…</p>
+        </div>
       </div>
       <button id="btnOpenOptions" class="btn-ghost" type="button" data-i18n="btnSettings">设置</button>
     </header>
     <div class="status-wrap">
-      <p class="status-banner info" id="statusText" role="status" aria-live="polite"></p>
+      <div class="status-banner info" id="statusBanner">
+        <span class="status-icon" id="statusIcon" aria-hidden="true"></span>
+        <div class="status-body">
+          <p class="status-text" id="statusText" role="status" aria-live="polite"></p>
+          <progress id="statusProgress" class="status-progress hidden" max="100"></progress>
+        </div>
+      </div>
     </div>
   </div>
 
   <main class="container">
-    <section class="card">
+    <section class="card" id="stepScanCard">
       <div class="card-head">
-        <h2 data-i18n="secScanTitle">1. 书签扫描概览</h2>
-        <button id="btnScan" class="btn-secondary" type="button" data-i18n="btnRescan">重新扫描</button>
+        <div class="step-title">
+          <span class="step-badge done" id="stepBadge1" aria-hidden="true">1</span>
+          <h2 data-i18n="secScanTitle">书签扫描概览</h2>
+        </div>
+        <button id="btnScan" class="btn-secondary btn-sm" type="button" data-i18n="btnRescan">重新扫描</button>
       </div>
       <div class="stats-grid">
         <div class="stat">
@@ -44,7 +57,7 @@
           <span class="stat-label" data-i18n="statEmpty">空文件夹</span>
         </div>
       </div>
-      <p class="hint" id="scanNote">...</p>
+      <p class="hint" id="scanNote">…</p>
 
       <div class="scope-mode-row">
         <label for="quickScopeMode" data-i18n="scopeModeLabel">整理策略</label>
@@ -62,24 +75,47 @@
       </div>
     </section>
 
-    <section class="card">
+    <section class="card" id="stepPlanCard">
       <div class="card-head">
-        <h2 data-i18n="secPlanTitle">2. 生成整理预览</h2>
-        <button id="btnEditPrompt" class="btn-ghost" type="button" data-i18n="btnCustomPrompt">自定义提示词</button>
+        <div class="step-title">
+          <span class="step-badge active" id="stepBadge2" aria-hidden="true">2</span>
+          <h2 data-i18n="secPlanTitle">生成整理预览</h2>
+        </div>
+        <button id="btnEditPrompt" class="btn-ghost btn-sm" type="button" data-i18n="btnCustomPrompt">自定义提示词</button>
       </div>
 
-      <div class="mode-tabs" role="tablist" aria-label="AI Mode">
-        <button id="tabApiMode" class="mode-tab active" type="button" role="tab" aria-selected="true" data-i18n="tabApiMode">API 自动分类</button>
-        <button id="tabManualMode" class="mode-tab" type="button" role="tab" aria-selected="false" data-i18n="tabManualMode">免 Key 网页 AI 模式</button>
+      <div class="mode-tabs" role="tablist" data-i18n-aria-label="ariaTablistMode" aria-label="AI 分类模式">
+        <button
+          id="tabApiMode"
+          class="mode-tab active"
+          type="button"
+          role="tab"
+          aria-selected="true"
+          aria-controls="apiModePane"
+          tabindex="0"
+          data-i18n="tabApiMode"
+        >API 自动分类</button>
+        <button
+          id="tabManualMode"
+          class="mode-tab"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="manualBox"
+          tabindex="-1"
+          data-i18n="tabManualMode"
+        >免 Key 网页 AI 模式</button>
       </div>
 
-      <div id="apiModePane" class="mode-pane">
+      <div id="apiModePane" class="mode-pane" role="tabpanel" aria-labelledby="tabApiMode">
         <p class="hint" data-i18n="apiModeHint">直接调用你在「设置」中配置的大模型 API（或 Chrome 内置 AI）自动生成分类方案。</p>
-        <div id="apiKeyNotice" class="callout hidden">
-          <p data-i18n="apiKeyMissingBanner">当前提供商尚未配置 API Key，请前往设置填写，或使用免费的免 Key 网页 AI 模式。</p>
+        <div id="apiKeyNotice" class="onboard-card hidden">
+          <p class="onboard-title" data-i18n="onboardTitle">👋 新手 1 分钟上手（无需付费也能用）</p>
+          <p class="onboard-desc" data-i18n="onboardDesc">当前尚未填写 API Key。你可以直接免费体验「免 Key 网页 AI」，或填入常用大模型 Key 一键自动整理：</p>
           <div class="callout-actions">
-            <button id="btnNoticeSettings" class="btn-secondary" type="button" data-i18n="btnGoSettings">前往设置</button>
-            <button id="btnNoticeManual" class="btn-ghost" type="button" data-i18n="btnSwitchManual">切到免 Key 模式</button>
+            <button id="btnNoticeManual" class="btn-primary" type="button" data-i18n="onboardBtnManual">立即免费体验（免 Key）</button>
+            <button id="btnNoticeBuiltIn" class="btn-secondary hidden" type="button" data-i18n="onboardBtnBuiltIn">一键启用 Chrome 内置 AI（离线免费）</button>
+            <button id="btnNoticeSettings" class="btn-secondary" type="button" data-i18n="onboardBtnSettings">填写 API Key</button>
           </div>
         </div>
         <div class="actions-row">
@@ -88,19 +124,27 @@
         </div>
       </div>
 
-      <div id="manualBox" class="mode-pane manual-box hidden">
-        <p class="hint" data-i18n="manualIntro">无需配置 API Key，借用网页版 DeepSeek / ChatGPT / Claude 等免费完成分类：</p>
+      <div id="manualBox" class="mode-pane manual-box hidden" role="tabpanel" aria-labelledby="tabManualMode">
+        <p class="hint" data-i18n="manualIntro">零配置免费用！借用任意网页版 AI（DeepSeek、豆包、ChatGPT、Claude 等）3 步完成：</p>
         <p id="manualLargeWarn" class="callout-warn hidden"></p>
         <ol class="step-list">
           <li>
-            <span data-i18n="manualStep1">点击复制脱敏书签清单与提示词（已自动剥离 URL 参数保护隐私）</span>
-            <button id="btnCopyPrompt" class="btn-secondary step-btn" type="button" data-i18n="btnCopyPrompt">1. 复制提示词与清单</button>
+            <span data-i18n="manualStep1">点击下方按钮复制脱敏书签清单与提示词（已自动剥离网址敏感参数）</span>
+            <button id="btnCopyPrompt" class="btn-secondary step-btn" type="button" data-i18n="btnCopyPrompt">复制提示词与书签清单</button>
           </li>
-          <li data-i18n="manualStep2">打开任意网页版 AI 对话框粘贴发送，复制它返回的 JSON 结果</li>
-          <li data-i18n="manualStep3">将 JSON 粘贴到下方并生成预览：</li>
+          <li data-i18n="manualStep2">打开任意网页版 AI 对话框，直接粘贴发送，再复制它回复的 JSON 代码</li>
+          <li data-i18n="manualStep3">将复制到的 JSON 粘贴到下方输入框，点击生成预览：</li>
         </ol>
-        <textarea id="manualJsonInput" rows="4" data-i18n-placeholder="manualJsonPlaceholder" placeholder='粘贴 AI 返回的 JSON，例如 {"folders":[...],"assignments":[...]}'></textarea>
-        <button id="btnParseManual" class="btn-primary" type="button" data-i18n="btnParseManual">3. 解析 JSON 生成预览</button>
+        <div class="manual-input-group">
+          <label for="manualJsonInput" class="field-label" data-i18n="manualJsonLabel">AI 返回的 JSON 结果</label>
+          <textarea
+            id="manualJsonInput"
+            rows="4"
+            data-i18n-placeholder="manualJsonPlaceholder"
+            placeholder='把网页版 AI 回复的 JSON 粘贴到这里，例如 {"folders":[…],"assignments":[…]}'
+          ></textarea>
+        </div>
+        <button id="btnParseManual" class="btn-primary" type="button" data-i18n="btnParseManual">解析 JSON 生成预览</button>
       </div>
 
       <section id="previewBox" class="preview-box hidden" aria-labelledby="previewHeading">
@@ -112,22 +156,44 @@
           </button>
         </div>
         <div id="previewSummary" class="preview-summary"></div>
+        <p class="preview-tip" data-i18n="previewEditTip">提示：点文件夹右侧图标可改名，点书签右侧可调整归属或保留原样。</p>
         <p id="previewNotes" class="preview-note hidden"></p>
         <div id="previewTree" class="preview-tree"></div>
+        <div id="previewApplyFooter" class="preview-apply-footer">
+          <p class="hint" data-i18n="previewApplyHint">核对无误后点击下方按钮正式生效（执行前会自动保存可还原快照）：</p>
+          <button id="btnApplyInline" class="btn-primary" type="button" data-i18n="btnApply">应用整理方案</button>
+        </div>
       </section>
     </section>
 
-    <section class="card">
+    <section class="card" id="stepApplyCard">
       <div class="card-head">
-        <h2 data-i18n="secApplyTitle">3. 执行与撤销</h2>
+        <div class="step-title">
+          <span class="step-badge" id="stepBadge3" aria-hidden="true">3</span>
+          <h2 data-i18n="secApplyTitle">执行与撤销</h2>
+        </div>
       </div>
       <div class="actions-row">
         <button id="btnApply" class="btn-primary" type="button" disabled data-i18n="btnApply">应用整理方案</button>
         <button id="btnUndo" class="btn-danger" type="button" disabled data-i18n="btnUndo">撤销上次整理</button>
       </div>
+      <div id="undoHistoryWrap" class="undo-history-wrap hidden">
+        <label for="undoSnapshotSelect" class="field-label" data-i18n="undoSnapSelectLabel">选择要恢复的历史快照</label>
+        <select id="undoSnapshotSelect"></select>
+      </div>
       <p id="undoMeta" class="hint hidden"></p>
     </section>
   </main>
+
+  <dialog id="confirmUndoDialog" class="confirm-dialog" aria-labelledby="confirmUndoTitle" closedby="any">
+    <h1 id="confirmUndoTitle" data-i18n="undoConfirmTitle">确认恢复书签快照？</h1>
+    <p id="confirmUndoBody" class="dialog-body"></p>
+    <p class="dialog-warn" data-i18n="undoConfirmWarn">注意：此操作会覆盖当前的书签分类结构；如果快照后你曾手动调整目录，请先确认无需保留。</p>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit" value="cancel" class="btn-secondary" autofocus data-i18n="btnCancel">取消</button>
+      <button type="submit" value="confirm" class="btn-danger" data-i18n="btnConfirmUndo">确认恢复</button>
+    </form>
+  </dialog>
 
   <script type="module" src="sidepanel.js"></script>
 </body>

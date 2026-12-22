@@ -120,6 +120,21 @@ function createAbortError() {
   return err;
 }
 
+export async function checkBuiltInAiAvailability() {
+  if (!globalThis.LanguageModel || typeof LanguageModel.availability !== 'function') {
+    return 'unsupported';
+  }
+  try {
+    const availability = await LanguageModel.availability({
+      expectedInputs: [{ type: 'text', languages: ['zh', 'en'] }],
+      expectedOutputs: [{ type: 'text', languages: ['zh', 'en'] }],
+    });
+    return availability || 'unavailable';
+  } catch {
+    return 'unavailable';
+  }
+}
+
 async function callBuiltInAi(systemPrompt, userPrompt, { signal = null, lang = 'zh_CN', onProgress = null } = {}) {
   if (signal?.aborted) throw createAbortError();
   if (!globalThis.LanguageModel) {
